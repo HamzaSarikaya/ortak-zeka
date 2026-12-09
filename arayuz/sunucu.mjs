@@ -42,6 +42,9 @@ function bilgiCoz(t) {
   const b = {};
   const al = (re) => { const m = t.match(re); return m ? m[1] : undefined; };
   b.komut = al(/^komut=(\S+)/m);
+  const tur = al(/^komut=\S+ tur=(\S+)/m); // arastir / tara / gorsel-bak içeride model komutuyla çalışır; türü göster
+  if (["gemini", "claude", "codex"].includes(b.komut) && ["arastir", "tara", "gorsel-bak"].includes(tur)) b.komut = tur;
+  if (/^plan-hakem:/m.test(t)) b.komut = "plan-hakem"; // plan hakemi ayrı tür: git farkına değil plana bakar
   b.model = al(/model=(\S+)/) ;
   const m2 = t.match(/^codex: hesap=(\d+) model=(\S+) efor=(\S+)/m);
   if (m2) { b.saglayici = "codex"; b.hesap = m2[1]; b.model = (t.match(/^model: (\S+)/m) || [])[1] || m2[2]; b.efor = m2[3]; }
@@ -60,22 +63,32 @@ function bilgiCoz(t) {
 const zamanCoz = (id) => { const m = id.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : 0; };
 const calismaIsi = new Map(); // iş klasörü adı -> arayüzde süren çalışma kimliği
 
+const ozetOnbellek = new Map(); // iş kimliği -> özet; yalnız sonucu kesinleşmiş işler (her 15 sn'de yüzlerce dosya okunmasın)
 async function isOzeti(id) {
+  if (ozetOnbellek.has(id)) return ozetOnbellek.get(id);
   const d = path.join(ISLER, id);
-  const [bilgi, istem, yanit, st] = await Promise.all([oku(path.join(d, "bilgi.txt"), 20_000), oku(path.join(d, "istem.md"), 600), oku(path.join(d, "yanit.txt"), 300), fsp.stat(d).catch(() => null)]);
+  const [bilgi, istem, yanit, st, bst] = await Promise.all([oku(path.join(d, "bilgi.txt"), 20_000), oku(path.join(d, "istem.md"), 600), oku(path.join(d, "yanit.txt"), 300),
+    fsp.stat(d).catch(() => null), fsp.stat(path.join(d, "bilgi.txt")).catch(() => null)]);
   if (!st) return null;
   const b = bilgiCoz(bilgi?.metin || "");
   const ad = id.replace(/^\d{8}-\d{6}-/, "").replace(/-\d+$/, "");
+  const kesin = !!b.durum, yeniKayit = !!b.komut; // yeni kayıtta durum satırı birazdan gelebilir: önbelleğe alma
   if (!b.durum) {
-    // durum satırı olmayan iş: ya eski sürümün kaydı ya da hâlâ çalışıyor (yanıt dosyası iş bitince yazılır)
+    // durum satırı yok: iş sürüyor, yarıda kesildi ya da durum satırından önceki sürümün kaydı.
+    // Yanıt dosyası iş bitince yazılır; yeni kayıtlarda "komut=" satırı işin başında yazılır, durum sonunda.
+    const son = Math.max(st.mtimeMs, bst?.mtimeMs || 0);
+    // Yeni kayıtta yanıt yazıldıktan sonra kota ölçümü 10–40 sn sürer, durum satırı ondan sonra gelir: o arada da "sürüyor".
+    const yakin = Date.now() - son < (yeniKayit ? 65 : 12) * 60_000; // en uzun iş süresi 50 dk
     if ([...calismalar.values()].some((c) => c.isId === id && c.bitis == null)) b.durum = "SURUYOR";
+    else if (yeniKayit) b.durum = yakin ? "SURUYOR" : "YARIM";
     else if (yanit?.metin?.trim()) b.durum = "ESKI";
-    else if (Date.now() - st.mtimeMs < 12 * 60_000) b.durum = "SURUYOR";
-    else b.durum = "YARIM";
+    else b.durum = yakin ? "SURUYOR" : "YARIM";
   }
   if (!b.komut) b.komut = ad.replace(/-(gemini|codex|claude|ikili)$/, ""); // komut satırından önceki kayıtlar
   const ilk = (istem?.metin || "").replace(/\s*\(KURAL: Bu iş SALT OKUMA[\s\S]*$/, "").replace(/\s+/g, " ").trim();
-  return { id, ad, zaman: zamanCoz(id), ...b, istemOzet: ilk.slice(0, 180), yanitVar: !!(yanit?.metin?.trim()) };
+  const o = { id, ad, zaman: zamanCoz(id), ...b, istemOzet: ilk.slice(0, 180), yanitVar: !!(yanit?.metin?.trim()) };
+  if (kesin || b.durum === "ESKI") { ozetOnbellek.set(id, o); if (ozetOnbellek.size > 2000) ozetOnbellek.delete(ozetOnbellek.keys().next().value); }
+  return o;
 }
 async function isListesi() {
   let adlar = [];
@@ -107,19 +120,27 @@ try { kotaOnbellek = { ...JSON.parse(fs.readFileSync(KOTA_DOSYA, "utf8")), hata:
 function kotaOku() {
   if (kotaSuruyor) return kotaSuruyor;
   kotaSuruyor = new Promise((coz) => {
-    const p = spawn(BASH, [ORTAK, "kota-json"], { windowsHide: true });
-    let o = "", e = "";
-    p.stdout.on("data", (x) => (o += x)); p.stderr.on("data", (x) => (e += x));
-    const t = setTimeout(() => p.kill(), 120_000);
-    p.on("close", () => {
-      clearTimeout(t);
+    let o = "", e = "", bitti = false;
+    const bitir = (hata) => {
+      if (bitti) return; bitti = true; clearTimeout(t);
       try {
-        kotaOnbellek = { veri: JSON.parse(o.slice(o.indexOf("["))), zaman: Date.now(), hata: null, bayat: false };
-        fsp.writeFile(KOTA_DOSYA, JSON.stringify({ veri: kotaOnbellek.veri, zaman: kotaOnbellek.zaman })).catch(() => {});
+        if (hata) throw new Error(hata);
+        const v = JSON.parse(o.slice(o.indexOf("[")));
+        if (!Array.isArray(v)) throw new Error("beklenmeyen kota çıktısı");
+        kotaOnbellek = { veri: v, zaman: Date.now(), hata: null, bayat: false };
+        fsp.writeFile(KOTA_DOSYA, JSON.stringify({ veri: v, zaman: kotaOnbellek.zaman })).catch(() => {});
+      } catch (x) {
+        // hata sonrası her istekte yeni süreç açılmasın: eski veri kalır, bir dakika sonra yeniden denenir
+        kotaOnbellek = { ...kotaOnbellek, hata: (hata || e || o || x.message || "kota okunamadı").slice(0, 300), bayat: false,
+          zaman: kotaOnbellek.veri ? kotaOnbellek.zaman : 0, sonraDene: Date.now() + 60_000 };
       }
-      catch { kotaOnbellek = { ...kotaOnbellek, hata: (e || o || "kota okunamadı").slice(0, 300) }; }
       kotaSuruyor = null; coz(kotaOnbellek);
-    });
+    };
+    const p = spawn(BASH, [ORTAK, "kota-json"], { windowsHide: true });
+    const t = setTimeout(() => { agacOldur(p.pid); bitir("kota okuması 120 sn'de bitmedi"); }, 120_000);
+    p.stdout.on("data", (x) => (o += x)); p.stderr.on("data", (x) => (e += x));
+    p.on("error", (x) => bitir(`kota okunamadı: ${x.message}`));
+    p.on("close", () => bitir());
   });
   return kotaSuruyor;
 }
@@ -161,12 +182,7 @@ async function calistir(g) {
   const a = [ORTAK, komut, "--ad", `${komut === "hakem" ? "hakem" : "ui"}-${kimlik}`];
   const metin = typeof g.metin === "string" ? g.metin : "";
   if (metin.length > 200_000) hataVer("istem çok uzun");
-  if (komut !== "hakem") {
-    if (!metin.trim()) hataVer("istem boş");
-    const f = path.join(ISTEMLER, `${kimlik}.md`);
-    await fsp.writeFile(f, metin, "utf8");
-    a.push("--istem", f);
-  }
+  let istemGerek = komut !== "hakem"; // kod hakemi istem almaz (not --odak ile gider)
   if (g.model) { if (!MODELLER.test(g.model)) hataVer("geçersiz model"); a.push("--model", g.model); }
   if (g.efor) { if (!EFORLAR.has(g.efor)) hataVer("geçersiz efor"); a.push("--efor", g.efor); }
   if (g.klasor) {
@@ -178,13 +194,30 @@ async function calistir(g) {
   if (komut === "hakem") {
     if (g.kim) { if (!KIMLER.has(g.kim)) hataVer("geçersiz hakem"); a.push("--kim", g.kim); }
     if (g.kritik) a.push("--kritik");
-    if (g.temel) { if (!/^[A-Za-z0-9._~^\/-]{1,80}$/.test(g.temel)) hataVer("geçersiz temel"); a.push("--temel", g.temel); }
+    if (g.temel) { if (!/^[A-Za-z0-9._][A-Za-z0-9._~^\/-]{0,79}$/.test(g.temel)) /* "-" ile başlayamaz: git seçeneği sayılmasın */ hataVer("geçersiz temel"); a.push("--temel", g.temel); }
     if (g.odak) a.push("--odak", String(g.odak).slice(0, 2000));
     if (!g.klasor) hataVer("hakem için klasör (git deposu) gerekli");
   }
+  let cwd = null;
   if (komut === "devam") {
     if (!ID_DESEN.test(String(g.devamIs || ""))) hataVer("sürdürülecek iş yok");
-    a.push("--is", path.join(ISLER, g.devamIs));
+    const onceki = path.join(ISLER, g.devamIs);
+    const bilgi = (await oku(path.join(onceki, "bilgi.txt"), 20_000))?.metin || "";
+    const b = bilgiCoz(bilgi);
+    if (!b.konusma) hataVer("önceki işte konuşma kimliği yok");
+    // önceki işin klasöründe sürdür: yoksa model proje dosyalarını okuyamaz
+    const k = b.klasor && path.resolve(b.klasor);
+    const kst = k ? await fsp.stat(k).catch(() => null) : null;
+    if (kst?.isDirectory()) { cwd = k; a.push("--klasor", k); }
+    // plan hakemi git farkına değil plan dosyasına bakar: düz "devam" ile sürer
+    const kodHakemi = !/^plan-hakem:/m.test(bilgi) && (b.komut === "hakem" || /^hakem/.test(g.devamIs.replace(/^\d{8}-\d{6}-/, "")));
+    if (kodHakemi) {
+      // hakem konuşması: "hakem --devam" güncel farkı yeniden çıkarır ve önceki bulgularla karşılaştırır
+      if (!cwd) hataVer("hakem deposu bulunamadı");
+      a[1] = "hakem"; a[3] = `hakem-${kimlik}`; istemGerek = false; // not isteğe bağlı
+      a.push("--devam", onceki, "--kim", b.aile === "claude" ? "claude" : "gemini");
+      if (metin.trim()) a.push("--odak", metin.slice(0, 2000));
+    } else a.push("--is", onceki);
   }
   if (komut === "gorsel-bak") {
     const gorsel = path.resolve(String(g.gorsel || ""));
@@ -194,45 +227,95 @@ async function calistir(g) {
   if (g.zorla === true) a.push("--zorla");
   if (g.sure) { const s = Math.round(+g.sure); if (!(s >= 60 && s <= 3000)) hataVer("süre 60–3000 sn"); a.push("--sure", String(s)); }
 
+  // istem dosyası bütün doğrulamalardan SONRA yazılır: reddedilen istekte diskte istem kalmasın
+  let istemDosya = null; // ortak.sh istemi iş klasörüne kopyalar; bu geçici dosya iş bitince silinir
+  if (istemGerek) {
+    if (!metin.trim()) hataVer("istem boş");
+    istemDosya = path.join(ISTEMLER, `${kimlik}.md`);
+    await fsp.writeFile(istemDosya, metin, { encoding: "utf8", mode: 0o600 });
+    a.push("--istem", istemDosya);
+  }
   const c = { kimlik, komut, baslangic: Date.now(), cikti: [], bitis: null, kod: null, isId: null, dinleyiciler: new Set(), argumanlar: a.slice(1) };
   // klasör verilmediyse boş klasörde çalışır: ortak.sh kendi klasörünü (KOK) çalışma klasörü olarak kabul etmez
   const bos = path.join(KOK, "bos");
   if (!g.klasor) await fsp.mkdir(bos, { recursive: true });
-  const p = spawn(BASH, a, { windowsHide: true, cwd: g.klasor ? path.resolve(String(g.klasor)) : bos });
+  const p = spawn(BASH, a, { windowsHide: true, cwd: cwd || (g.klasor ? path.resolve(String(g.klasor)) : bos) });
   c.surec = p;
+  let boyut = 0;
   const yaz = (x) => {
-    const t = x.toString("utf8");
+    let t = x.toString("utf8");
+    if (boyut > 1_000_000) return; // ortak.sh çıktısı kısadır; sınır yalnız bellek güvencesi (tam yanıt iş klasöründe)
+    boyut += t.length;
+    if (boyut > 1_000_000) t += "\n… (çıktı kesildi; tamamı iş klasöründe)\n";
     c.cikti.push(t);
-    const m = c.cikti.join("").match(/İŞ KLASÖRÜ: .*[\\/](\d{8}-\d{6}-[A-Za-z0-9-]+)/);
-    if (m) c.isId = m[1];
+    if (!c.isId) { const m = c.cikti.slice(-3).join("").match(/İŞ KLASÖRÜ: .*[\\/](\d{8}-\d{6}-[A-Za-z0-9-]+)/); if (m) c.isId = m[1]; }
     for (const d of c.dinleyiciler) d.write(JSON.stringify({ t }) + "\n");
   };
   p.stdout.on("data", yaz); p.stderr.on("data", yaz);
-  p.on("close", (kod) => {
+  const bitir = (kod) => { // "close" ve "error" ikisi de gelebilir: bir kez
+    if (c.bitis != null) return;
     c.bitis = Date.now(); c.kod = kod;
     if (!c.isId) c.isId = isKlasoruBul(kimlik);
     for (const d of c.dinleyiciler) { d.write(JSON.stringify({ son: true, kod, isId: c.isId }) + "\n"); d.end(); }
     c.dinleyiciler.clear();
+    if (istemDosya) fsp.unlink(istemDosya).catch(() => {});
+    // durdurulan ya da çöken iş durum satırı yazamaz: yazılmadıysa ekle, liste onu "sürüyor" sanmasın
+    const sure = Math.round((c.bitis - c.baslangic) / 1000);
+    for (const id of isKlasorleri(kimlik)) {
+      const f = path.join(ISLER, id, "bilgi.txt");
+      fsp.readFile(f, "utf8").catch(() => "").then((t) => {
+        if (/^durum=/m.test(t)) return;
+        ozetOnbellek.delete(id);
+        return fsp.appendFile(f, `durum=${c.durduruldu ? "DURDURULDU" : "YARIM"} kod=${kod < 0 ? 255 : kod} sure=${sure}\n`);
+      }).catch(() => {});
+    }
     kotaOnbellek.bayat = true; // iş kota harcadı: sonraki okuma tazelensin
-  });
-  p.on("error", (e) => yaz(Buffer.from(`HATA: ${e.message}\n`)));
+  };
+  p.on("close", (kod) => bitir(kod ?? -1));
+  p.on("error", (e) => { yaz(Buffer.from(`HATA: ${e.message}\n`)); bitir(-1); });
   calismalar.set(kimlik, c);
+  // bir günden eski, bitmiş çalışmaları unut (iş klasörleri yerinde kalır)
+  for (const [k, x] of calismalar) if (x.bitis != null && Date.now() - x.bitis > 86400_000) calismalar.delete(k);
   // iş klasörü adı bilinsin diye kısa bir süre sonra ara
-  setTimeout(() => { if (!c.isId) c.isId = isKlasoruBul(kimlik); }, 1500);
+  // iş klasörü bilinince dinleyicilere bildir: istemci listede tek kayıt gösterir
+  const isIdBildir = () => {
+    if (!c.isId) c.isId = isKlasoruBul(kimlik);
+    if (c.isId && c.bitis == null) for (const d of c.dinleyiciler) d.write(JSON.stringify({ isId: c.isId }) + "\n");
+    return !!c.isId;
+  };
+  setTimeout(() => { if (c.bitis == null && !isIdBildir()) setTimeout(isIdBildir, 5000); }, 1500);
   return { kimlik };
 }
 function isKlasoruBul(kimlik) {
   try { return fs.readdirSync(ISLER).filter((n) => n.includes(`-${kimlik}-`) || n.includes(`-${kimlik}`)).sort().pop() || null; } catch { return null; }
 }
-function durdur(kimlik) {
+function isKlasorleri(kimlik) { // ikili / auto hakemde birden çok alt iş klasörü olur
+  try { return fs.readdirSync(ISLER).filter((n) => ID_DESEN.test(n) && n.includes(`-${kimlik}-`)); } catch { return []; }
+}
+// süreç ağacını kapat (bash'in başlattığı node / agy / codex dahil)
+function agacOldur(pid) {
+  if (!pid) return;
+  if (process.platform === "win32") spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
+  else try { process.kill(pid, "SIGKILL"); } catch { /* */ }
+}
+// surec.ps1'i kodlanmış komut olarak çalıştır: "-File" yürütme ilkesine takılır (ortak.sh'deki surec_ps ile aynı yol)
+function surecPs(isKlasoru) {
+  return new Promise((coz) => {
+    let kod;
+    try { kod = Buffer.from(fs.readFileSync(path.join(BURASI, "..", "surec.ps1"), "utf8"), "utf16le").toString("base64"); } catch { return coz(false); }
+    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", kod],
+      { windowsHide: true, env: { ...process.env, ORTAK_OLDUR: isKlasoru, ORTAK_ZEKA_KOK_WIN: KOK } });
+    p.on("error", () => coz(false)); p.on("close", (k) => coz(k === 0));
+  });
+}
+async function durdur(kimlik) {
   const c = calismalar.get(kimlik);
   if (!c || c.bitis != null) return false;
-  try { c.surec.kill(); } catch { /* */ }
-  // Windows'ta kill sert biter, betiğin tuzağı çalışmaz: yan süreçleri iş klasörü yolundan kapat
-  const id = c.isId || isKlasoruBul(kimlik);
-  if (id) spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", path.join(BURASI, "..", "surec.ps1")],
-    { windowsHide: true, env: { ...process.env, ORTAK_OLDUR: path.join(ISLER, id), ORTAK_ZEKA_KOK_WIN: KOK } });
-  return true;
+  c.durduruldu = true;
+  agacOldur(c.surec.pid);
+  // Windows'ta sert kapanışta betiğin tuzağı çalışmaz; ağaçtan kopmuş yan süreçleri iş klasörü yolundan da kapat
+  const sonuc = await Promise.all(isKlasorleri(kimlik).map((id) => surecPs(path.join(ISLER, id))));
+  return sonuc.every(Boolean);
 }
 
 // ---------------- HTTP ----------------
@@ -260,6 +343,7 @@ const sunucu = http.createServer(async (req, res) => {
       const yol = url.pathname;
       if (req.method === "GET" && yol === "/api/kota") {
         if (url.searchParams.get("yenile") === "1" || !kotaOnbellek.veri || kotaOnbellek.bayat || Date.now() - kotaOnbellek.zaman > 5 * 60_000) {
+          if (kotaOnbellek.sonraDene && Date.now() < kotaOnbellek.sonraDene && url.searchParams.get("yenile") !== "1") return json(res, 200, { ...kotaOnbellek, okunuyor: false, esik: 15 });
           if (url.searchParams.get("bekle") === "1" || !kotaOnbellek.veri) await kotaOku(); else kotaOku();
         }
         return json(res, 200, { ...kotaOnbellek, okunuyor: !!kotaSuruyor, esik: 15 });
@@ -282,13 +366,13 @@ const sunucu = http.createServer(async (req, res) => {
         const c = calismalar.get(akis[1]);
         if (!c) return json(res, 404, { hata: "yok" });
         res.writeHead(200, { ...GUVENLIK, "Content-Type": "application/x-ndjson; charset=utf-8" });
-        res.write(JSON.stringify({ t: c.cikti.join(""), baslangic: c.baslangic, argumanlar: c.argumanlar }) + "\n");
+        res.write(JSON.stringify({ t: c.cikti.join(""), baslangic: c.baslangic, argumanlar: c.argumanlar, isId: c.isId }) + "\n");
         if (c.bitis != null) { res.write(JSON.stringify({ son: true, kod: c.kod, isId: c.isId }) + "\n"); return res.end(); }
         c.dinleyiciler.add(res); req.on("close", () => c.dinleyiciler.delete(res));
         return;
       }
       const dur = yol.match(/^\/api\/calisma\/([a-f0-9]{12})\/durdur$/);
-      if (req.method === "POST" && dur) return json(res, 200, { durdu: durdur(dur[1]) });
+      if (req.method === "POST" && dur) return json(res, 200, { durdu: await durdur(dur[1]) });
       return json(res, 404, { hata: "yok" });
     }
     // durağan dosyalar (yalnız arayuz/genel içinden)

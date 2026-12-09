@@ -86,7 +86,7 @@ function modelAd(m) {
 }
 const TUR_AD = { hakem: "Hakem", "plan-hakem": "Plan hakemi", "hakem-devam": "Hakem 2. tur", "plan-hakem-devam": "Plan 2. tur", arastir: "Araştırma", tara: "Tarama", "gorsel-bak": "Görsel", gemini: "Serbest", claude: "Serbest", codex: "Serbest", devam: "Sürdürme" };
 const turAd = (t) => TUR_AD[t] || t || "İş";
-const DURUM_AD = { TAMAM: "Tamam", SURUYOR: "Sürüyor", ESKI: "Bitti", YARIM: "Yarım", BOS: "Boş yanıt", SUPHELI: "Şüpheli", IZIN_RED: "İzin yok", ZAMAN_ASIMI: "Zaman aşımı", KOTA_SINIRI: "Kota sınırı", LIMIT: "Limit", MESGUL: "Meşgul", MODEL_YOK: "Model yok", SANDBOX: "Kum havuzu", DEGISTI: "Dosya değişti", AGY_YOK: "Antigravity yok" };
+const DURUM_AD = { TAMAM: "Tamam", SURUYOR: "Sürüyor", ESKI: "Bitti", YARIM: "Yarım", BOS: "Boş yanıt", SUPHELI: "Şüpheli", IZIN_RED: "İzin yok", ZAMAN_ASIMI: "Zaman aşımı", KOTA_SINIRI: "Kota sınırı", LIMIT: "Limit", MESGUL: "Meşgul", MODEL_YOK: "Model yok", SANDBOX: "Kum havuzu", DEGISTI: "Dosya değişti", AGY_YOK: "Antigravity yok", DURDURULDU: "Durduruldu" };
 const durumAd = (d) => DURUM_AD[d] || d || "—";
 const durumSinif = (d) => (["TAMAM", "SURUYOR", "ESKI", "YARIM"].includes(d) ? `d-${d}` : "d-hata");
 
@@ -178,7 +178,7 @@ function konular() {
 }
 function suzgectenGecer(is) {
   const s = D.suzgec;
-  if (s.tur && !(is.komut === s.tur || (s.tur === "serbest" && ["gemini", "claude", "codex", "devam"].includes(is.komut)))) return false;
+  if (s.tur && !(is.komut === s.tur || (s.tur === "hakem" && /hakem/.test(is.komut || "")) || (s.tur === "serbest" && ["gemini", "claude", "codex", "devam"].includes(is.komut)))) return false;
   if (s.aile && aileOf(is) !== s.aile) return false;
   if (s.durum === "hata" && ["TAMAM", "SURUYOR", "ESKI"].includes(is.durum)) return false;
   if (s.durum && s.durum !== "hata" && is.durum !== s.durum) return false;
@@ -247,15 +247,22 @@ function kalanKota(aile) {
 async function islerYukle() {
   try { D.isler = await api("/api/isler"); } catch { return; }
   for (const c of D.calismalar.values()) if (c.isId && c.bitis) D.ayrinti.delete(c.isId);
-  if (yol().ad === "masa" || yol().ad === "is") listeCiz();
+  const y = yol();
+  if (y.ad === "masa" || y.ad === "is") listeCiz();
+  // açık konuşmada bir turun durumu değiştiyse (ör. terminalden başlatılan iş bitti) yeniden çiz
+  if (y.ad === "is" && y.is && D.acikImza) {
+    const k = konular().find((x) => x.turlar.some((t) => t.id === y.is));
+    if (k && konuImza(k) !== D.acikImza) { for (const t of k.turlar) D.ayrinti.delete(t.id); belgeCiz(y); }
+  }
 }
+const konuImza = (k) => k.turlar.map((t) => `${t.id}:${t.durum}`).join("|");
 function listeCiz() {
   const kap = $("#kayitlar"); if (!kap) return;
   const secili = yol().is;
   const ogeler = [];
   // arayüzden başlatılıp henüz klasörü listede olmayan çalışmalar en üstte
   for (const c of [...D.calismalar.values()].reverse()) {
-    if (c.bitis && c.isId && D.isler.some((i) => i.id === c.isId)) continue;
+    if (c.isId && D.isler.some((i) => i.id === c.isId)) continue; // iş klasörü listede: tek kayıt
     if (c.konu) continue;
     ogeler.push(el("li", {}, el("a", { class: "kayit", href: `#/calisma/${c.kimlik}`, "aria-current": yol().calisma === c.kimlik ? "true" : null },
       el("span", { class: "kayit-saat", text: saatYaz(c.baslangic) }),
@@ -393,6 +400,7 @@ function baslikYap(is) {
 
 async function konuBelgesi(belge, k) {
   const ilk = k.ilk, son = k.son;
+  D.acikImza = konuImza(k); // islerYukle bununla karşılaştırıp durum değişince yeniden çizer
   const maliyet5 = k.turlar.reduce((t, x) => t + (x.harcanan5 || 0), 0);
   const maliyetH = k.turlar.reduce((t, x) => t + (x.harcananH || 0), 0);
   const sure = k.turlar.some((x) => x.sure != null) ? k.turlar.reduce((t, x) => t + (x.sure || 0), 0) : null;
@@ -488,26 +496,34 @@ function calismaBelgesi(belge, kimlik) {
   belge.replaceChildren(akis, sevkFormu(null));
 }
 async function calismaIzle(c) {
-  try {
-    const r = await fetch(`/api/calisma/${c.kimlik}/akis`, { headers: { "X-Ortak-Anahtar": anahtar } });
-    const okur = r.body.getReader(); const coz = new TextDecoder(); let tampon = "";
-    for (;;) {
-      const { value, done } = await okur.read();
-      if (done) break;
-      tampon += coz.decode(value, { stream: true });
-      let i;
-      while ((i = tampon.indexOf("\n")) >= 0) {
-        const satir = tampon.slice(0, i); tampon = tampon.slice(i + 1);
-        if (!satir) continue;
-        const o = JSON.parse(satir);
-        if (o.argumanlar) c.argumanlar = o.argumanlar;
-        if (o.t != null) c.cikti += o.t;
-        if (o.son) { c.bitis = Date.now(); c.kod = o.kod; c.isId = o.isId; }
-        for (const g of c.goruntuler || []) { g.cikti.textContent = c.cikti || "çalışıyor…"; g.cikti.classList.toggle("bitti", !!c.bitis); if (c.bitis) g.art.querySelector(".dugme-tehlike")?.remove(); }
+  // Bağlantı koparsa iş sunucuda sürüyor olabilir: durumu sor, sürüyorsa yeniden bağlan (sunucu her bağlantıda çıktının tamamını yollar)
+  for (let deneme = 0; !c.bitis && deneme < 30; deneme++) {
+    try {
+      const r = await fetch(`/api/calisma/${c.kimlik}/akis`, { headers: { "X-Ortak-Anahtar": anahtar } });
+      if (r.status === 404) { c.bitis = Date.now(); c.kod = c.kod ?? -1; c.cikti += "\n(sunucu bu çalışmayı tanımıyor; yeniden başlamış olabilir — iş listede görünür)"; break; }
+      if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+      const okur = r.body.getReader(); const coz = new TextDecoder(); let tampon = "", ilk = true;
+      for (;;) {
+        const { value, done } = await okur.read();
+        if (done) break;
+        tampon += coz.decode(value, { stream: true });
+        let i;
+        while ((i = tampon.indexOf("\n")) >= 0) {
+          const satir = tampon.slice(0, i); tampon = tampon.slice(i + 1);
+          if (!satir) continue;
+          const o = JSON.parse(satir);
+          if (o.argumanlar) c.argumanlar = o.argumanlar;
+          if (o.isId && !c.isId) { c.isId = o.isId; listeCiz(); }
+          if (o.t != null) { c.cikti = ilk ? o.t : c.cikti + o.t; ilk = false; }
+          if (o.son) { c.bitis = Date.now(); c.kod = o.kod; c.isId = o.isId; }
+          for (const g of c.goruntuler || []) { g.cikti.textContent = c.cikti || "çalışıyor…"; g.cikti.classList.toggle("bitti", !!c.bitis); if (c.bitis) g.art.querySelector(".dugme-tehlike")?.remove(); }
+        }
       }
-    }
-  } catch { /* bağlantı koptu */ }
+    } catch { /* bağlantı koptu: aşağıda yeniden denenir */ }
+    if (!c.bitis) await new Promise((r) => setTimeout(r, 2000));
+  }
   if (!c.bitis) { c.bitis = Date.now(); c.kod = c.kod ?? -1; }
+  for (const g of c.goruntuler || []) { g.cikti.classList.add("bitti"); g.art.querySelector(".dugme-tehlike")?.remove(); }
   await islerYukle();
   kotaYukle();
   const y = yol();
@@ -602,7 +618,9 @@ function sevkFormu(konu) {
       if (!confirm("Bu iş %15 kota sınırını aşabilir. Yalnız bu iş için zorlansın mı?")) return;
       g.zorla = true;
     }
-    if (g.komut !== "hakem" && !g.metin.trim()) { metin.focus(); return; }
+    // kod hakemi konuşması notsuz da sürdürülebilir (güncel farkı yeniden denetletir)
+    const hakemSurdur = sekme === "surdur" && /hakem/.test(konu.son.komut || "") && !/plan/.test(konu.son.komut || "");
+    if (g.komut !== "hakem" && !hakemSurdur && !g.metin.trim()) { metin.focus(); return; }
     dugme.disabled = true;
     try {
       const { kimlik } = await api("/api/calistir", { method: "POST", body: JSON.stringify(g) });
@@ -657,11 +675,11 @@ async function raporCiz() {
   const iTablo = el("table", { class: "cizelge" },
     el("thead", {}, el("tr", {}, el("th", { text: "Hakem modeli" }), el("th", { class: "sayi", text: "Denetim" }), el("th", { class: "sayi", text: "Doğru" }), el("th", { class: "sayi", text: "Yanlış" }), el("th", { class: "sayi", text: "Emin değil" }), el("th", { text: "Dağılım" }), el("th", { class: "sayi", text: "İsabet" }))),
     el("tbody", {}, ...r.isabet.map((m) => {
-      const top = m.dogru + m.yanlis + m.emin || 1;
+      const top = m.dogru + m.yanlis + m.emin || 1, karar = m.dogru + m.yanlis; // isabet yalnız doğrulananlar üzerinden
       return el("tr", {}, el("td", { text: modelAd(m.model) }), el("td", { class: "sayi", text: String(m.denetim) }), el("td", { class: "sayi", text: String(m.dogru) }), el("td", { class: "sayi", text: String(m.yanlis) }), el("td", { class: "sayi", text: String(m.emin) }),
         el("td", {}, el("div", { class: "isabet-cubuk", title: `${m.dogru} doğru, ${m.yanlis} yanlış, ${m.emin} emin değil` },
           el("span", { class: "dogru", style: `width:${(m.dogru / top) * 100}%` }), el("span", { class: "yanlis", style: `width:${(m.yanlis / top) * 100}%` }), el("span", { class: "emin", style: `width:${(m.emin / top) * 100}%` }))),
-        el("td", { class: "sayi", text: `${Math.round((m.dogru / top) * 100)}% / ${top} bulgu` }));
+        el("td", { class: "sayi", text: karar ? `%${Math.round((m.dogru / karar) * 100)} · ${karar} bulgu` : "—" }));
     })));
   kap.replaceChildren(kap.firstChild,
     el("section", {}, el("h2", { class: "etiket", style: "margin-bottom:12px" }, el("span", { class: "no", text: "02" }), "Kota tüketimi — model başına"),

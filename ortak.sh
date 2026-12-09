@@ -542,8 +542,9 @@ hakem() {
   if [ "$KIM" = ikili ]; then   # Gemini ve Codex aynı anda (farklı aileler); iki sonuç tek çıktıda
     local k1 k2 p1 p2; GECICI="$(mktemp -d)"; alt_argumanlar
     # alt betikler doğrudan arka planda: PID'leri betiğin kendisi; kapanışta TERM alıp kendi yan süreçlerini temizlerler
-    bash "$0" hakem --kim gemini --ad hakem-gemini "${ALT_ARGS[@]}" > "$GECICI/g" 2>&1 & p1=$!
-    bash "$0" hakem --kim codex --ad hakem-codex "${ALT_ARGS[@]}" > "$GECICI/c" 2>&1 & p2=$!
+    # --ad verildiyse alt işlere de taşınır (arayüz iş klasörünü bu addan bulur ve durdurur)
+    bash "$0" hakem --kim gemini --ad "${AD:-hakem}-gemini" "${ALT_ARGS[@]}" > "$GECICI/g" 2>&1 & p1=$!
+    bash "$0" hakem --kim codex --ad "${AD:-hakem}-codex" "${ALT_ARGS[@]}" > "$GECICI/c" 2>&1 & p2=$!
     ALTLAR=("$p1" "$p2")
     wait $p1; k1=$?; wait $p2; k2=$?; ALTLAR=()
     echo "===== GEMINI (çıkış $k1) ====="; cat "$GECICI/g"; echo; echo "===== CODEX (çıkış $k2) ====="; cat "$GECICI/c"
@@ -552,7 +553,7 @@ hakem() {
   if [ "$KIM" = auto ]; then   # sırayla Gemini -> Codex -> Antigravity Claude; kullanılamazsa sonrakine
     local k=1 s p; GECICI="$(mktemp -d)"; alt_argumanlar
     for s in gemini codex claude; do
-      bash "$0" hakem --kim "$s" --ad "hakem-$s" "${ALT_ARGS[@]}" > "$GECICI/c" 2>&1 & p=$!
+      bash "$0" hakem --kim "$s" --ad "${AD:-hakem}-$s" "${ALT_ARGS[@]}" > "$GECICI/c" 2>&1 & p=$!
       ALTLAR=("$p"); wait $p; k=$?; ALTLAR=()
       case "$k" in 0|2|3|6) cat "$GECICI/c"; exit "$k" ;; esac
       echo "NOT: $s hakem kullanılamadı (çıkış $k, $(grep -m1 '^DURUM:' "$GECICI/c")); sıradaki deneniyor."
