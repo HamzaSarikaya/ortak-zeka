@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ortak Zeka — Sevk Masası</title>
+  <link rel="icon" href="isaret.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="uygulama.css">
+</head>
+<body>
+  <header class="ust">
+    <a class="marka" href="#/">
+      <svg class="marka-isaret" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M12 3v18" /><circle cx="12" cy="12" r="4.5" /></svg>
+      <span>Ortak Zeka</span>
+    </a>
+    <nav class="sekmeler" aria-label="Bölümler">
+      <a href="#/" data-bolum="masa">Masa</a>
+      <a href="#/raporlar" data-bolum="raporlar">Raporlar</a>
+    </nav>
+    <div class="ust-sag">
+      <span class="saat mono" id="saat"></span>
+      <a class="dugme dugme-ana" href="#/yeni" id="yeni-dugme">Yeni sevk <kbd>N</kbd></a>
+    </div>
+  </header>
+
+  <section class="kota" aria-labelledby="kota-baslik">
+    <div class="kota-bas">
+      <h2 class="etiket" id="kota-baslik"><span class="no">01</span> Kota cetveli</h2>
+      <span class="kota-not" id="kota-not">okunuyor…</span>
+      <button class="dugme-ince" id="kota-yenile" type="button">Tazele</button>
+    </div>
+    <div class="kota-tablo" id="kota-tablo" role="table" aria-label="Hesapların kalan kotası"></div>
+  </section>
+
+  <main id="ana"></main>
+
+  <template id="sablon-anahtar">
+    <div class="bos-ekran">
+      <h1>Anahtar gerekli</h1>
+      <p>Bu sayfa yalnız sunucunun verdiği adresle açılır. Terminalde <code>node arayuz/sunucu.mjs</code> çalıştırınca yazılan
+        <code>http://127.0.0.1:…/#anahtar=…</code> adresini aç.</p>
+    </div>
+  </template>
+  <script src="uygulama.js" type="module"></script>
+</body>
+</html>

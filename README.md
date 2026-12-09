@@ -65,6 +65,26 @@ bash ~/.claude/skills/ortak-zeka/ortak.sh rapor --gun 7
 
 Ayrıntı: [`SKILL.md`](SKILL.md) (Claude için kullanım kuralları), [`referans.md`](referans.md) (iç yapı ve bilinen tuzaklar).
 
+## Arayüz (Sevk Masası)
+
+Bütün hesapları tek ekrandan yönetmek için bağımlılıksız yerel bir web arayüzü:
+
+```bash
+node ~/.claude/skills/ortak-zeka/arayuz/sunucu.mjs --ac
+```
+
+- **Kota cetveli**: her hesabın 5 saatlik ve haftalık kalan kotası, %15 sınırı ve yenilenme saati.
+- **Kayıt defteri**: bütün işler (hakem, araştırma, tarama, serbest); Antigravity'de aynı konuşmadaki turlar tek kayıtta toplanır.
+  Tür, model, durum süzgeci ve istemde arama.
+- **Konuşma sayfası**: istem ve yanıt sırayla (#01, #02…), her turun süresi ve harcadığı kota.
+- **Sevk formu**: yeni iş gönder (Serbest / Hakem / Araştır / Tara / Görsel bak), Antigravity konuşmasını aynı konuşmada sürdür,
+  çalışan işi canlı izle ya da durdur. `Ctrl+Enter` gönderir, `N` yeni sevk açar.
+- **Raporlar**: model başına kota tüketimi ve hakem isabeti.
+
+Güvenlik: sunucu yalnız `127.0.0.1:4317`'de dinler; her istek `~/.ortak-zeka/arayuz-anahtar` içindeki rastgele anahtarı ister
+(sunucu açılışta anahtarlı adresi yazar). İşler her zaman `ortak.sh` üzerinden, izinli komut ve modellerle başlatılır; %15 sınırını
+aşmak (`--zorla`) yalnız formda o iş için ayrıca onaylanırsa olur. Model yanıtları sayfaya HTML olarak değil metin olarak basılır.
+
 ## Uyarılar
 
 - Kaynak kodun ve kod farkının **üçüncü taraf modellere gittiğini** unutma. Gizli dosyası olan klasörü `--klasor` olarak verme; dış
@@ -91,6 +111,10 @@ the same conversation (`--devam`); dual review (`--kim ikili`).
 
 Requirements: Windows + Git Bash, Node.js 18+, git, and the Codex CLI and/or the Antigravity CLI. Install by cloning into
 `~/.claude/skills/ortak-zeka` and copying `ayar.ornek.sh` to `~/.ortak-zeka/ayar.sh`. The scripts and messages are in Turkish.
+
+A dependency-free local web UI (`node arayuz/sunucu.mjs --ac`, `127.0.0.1:4317`, token-protected) shows live quota for every account,
+the job log grouped into conversations, full prompt/answer transcripts and per-model cost reports, and lets you dispatch new jobs or
+continue an Antigravity conversation.
 
 ## Lisans
 
