@@ -1,0 +1,7 @@
+# kişisel ayar ve iş verisi bu depoya girmez (asıl yerleri ~/.ortak-zeka/)
+ayar.sh
+*.tsv
+isler/
+kilit/
+.env*
+auth.json
