@@ -73,6 +73,9 @@ Bütün hesapları tek ekrandan yönetmek için bağımlılıksız yerel bir web
 node ~/.claude/skills/ortak-zeka/arayuz/sunucu.mjs --ac
 ```
 
+Windows'ta klasördeki **`Ortak Zeka.bat`** dosyasına çift tıklamak da yeter: sunucu küçültülmüş bir pencerede başlar, tarayıcı
+açılır (sunucu zaten açıksa yalnız tarayıcı açılır). O pencereyi kapatınca arayüz durur.
+
 - **Kota cetveli**: her hesabın 5 saatlik ve haftalık kalan kotası, %15 sınırı ve yenilenme saati.
 - **Kayıt defteri**: bütün işler (hakem, araştırma, tarama, serbest); Antigravity'de aynı konuşmadaki turlar tek kayıtta toplanır.
   Tür, model, durum süzgeci ve istemde arama.

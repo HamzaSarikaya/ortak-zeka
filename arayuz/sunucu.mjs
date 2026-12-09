@@ -388,8 +388,20 @@ const sunucu = http.createServer(async (req, res) => {
     console.error(e);
   }
 });
+const adres = `http://127.0.0.1:${PORT}/#anahtar=${ANAHTAR}`;
+const tarayiciAc = () => {
+  if (process.platform === "win32") spawn("cmd.exe", ["/c", "start", "", adres], { windowsHide: true, detached: true }).unref();
+  else spawn(process.platform === "darwin" ? "open" : "xdg-open", [adres], { detached: true, stdio: "ignore" }).unref();
+};
+// Sunucu zaten açıksa (ör. başlatıcıya ikinci kez basıldı) yenisini açma: yalnız tarayıcıyı aç ve çık
+sunucu.on("error", (e) => {
+  if (e.code !== "EADDRINUSE") throw e;
+  console.log(`Ortak Zeka arayüzü zaten çalışıyor: http://127.0.0.1:${PORT}/`);
+  if (process.argv.includes("--ac")) tarayiciAc();
+  setTimeout(() => process.exit(0), 500);
+});
 sunucu.listen(PORT, "127.0.0.1", () => {
-  const adres = `http://127.0.0.1:${PORT}/#anahtar=${ANAHTAR}`;
   console.log(`Ortak Zeka arayüzü: ${adres}`);
-  if (process.argv.includes("--ac")) spawn("cmd.exe", ["/c", "start", "", adres], { windowsHide: true, detached: true }).unref();
+  console.log("Bu pencere açık kaldıkça arayüz çalışır; kapatınca durur.");
+  if (process.argv.includes("--ac")) tarayiciAc();
 });
