@@ -8,7 +8,7 @@
 #   ortak.sh gorsel-bak --gorsel <resim>... --metin "<soru>"      # ekran görüntüsü / arayüz / görsel inceleme (Codex Terra; kota yoksa Gemini)
 #   ortak.sh gemini|claude|codex (--istem <dosya|-> | --metin "<istem>") [--klasor <dizin>] [--model <ad|sınıf>] [--efor ...] [--gorsel <resim>] [--yaz]
 #   ortak.sh devam   --is <iş klasörü> (--metin|--istem)          # Antigravity konuşmasını sürdür (ikinci tur, daha ucuz)
-#   ortak.sh kota | rapor [--gun 7] | temizle [--gun 14] | isabet --is <klasör> --dogru N --yanlis M [--emin K]
+#   ortak.sh kota | kota-json | rapor [--gun 7] | temizle [--gun 14] | isabet --is <klasör> --dogru N --yanlis M [--emin K]
 #   Ortak seçenekler: --sure <sn> (varsayılan 540) --ad <ad> --goster <satır> --hesap auto|1|2|... (Codex; ayar.sh CODEX_HESAPLAR)
 #   --zorla : %15 kota sınırını aşar. YALNIZ kullanıcı o iş için açıkça "zorla / sınırı aş" dediyse. Eşik ayar.sh ESIK.
 #
@@ -96,7 +96,7 @@ yeni_is() { # $1 etiket
   local ad="${AD:-$1}"
   ad="$(printf '%s' "$ad" | tr -c 'a-zA-Z0-9-' '-' | cut -c1-40)"
   IS="$ISLER/$(date +%Y%m%d-%H%M%S)-$ad-$$"
-  mkdir -p "$IS"
+  mkdir -p "$IS"; printf 'komut=%s tur=%s\n' "$komut" "$1" >> "$IS/bilgi.txt"
 }
 
 # ---------------- kilit (hesap/grup başına) ve yan süreç ----------------
@@ -231,6 +231,7 @@ sonucu_bas() { # $1 durum, $2 kod
     echo "kota: $o" | tee -a "$IS/bilgi.txt"
   fi
   echo "DURUM: $1"
+  [ -n "$IS" ] && printf 'durum=%s kod=%s sure=%s\n' "${1%% *}" "$2" "$((SECONDS - BASLA))" >> "$IS/bilgi.txt"
   [ -n "$IS" ] && echo "İŞ KLASÖRÜ: $(win "$IS")"
   if [ -n "$IS" ] && [ -s "$IS/yanit.txt" ]; then
     if grep -qE "$GUCLU_GIZLI" "$IS/yanit.txt"; then
@@ -596,6 +597,7 @@ isabet() { # Claude hakem bulgularını doğruladıktan sonra kaydeder; rapor ha
 
 case "$komut" in
   kota)    node "$KOTA_JS" ;;
+  kota-json) node "$KOTA_JS" --json ;;   # arayüz için
   rapor)   node "$KOTA_JS" --rapor --gun "${GUN:-7}" ;;
   temizle) temizle "${GUN:-14}"; echo "$(win "$ISLER") içinde ${GUN:-14} günden eski işler silindi." ;;
   isabet)  isabet ;;
